@@ -1,0 +1,49 @@
+# Kamal 2 — role-directory on the Oracle A1 (production), reached over the tailnet.
+# Deploys only from GitHub Actions (.github/workflows/deploy.yml).
+service: role-directory
+image: danielvm-git/role-directory
+
+servers:
+  web:
+    hosts:
+      - oracle-prod # Oracle's MagicDNS name on the tailnet
+
+ssh:
+  user: deploy
+  keys_only: true
+  key_data:
+    - KAMAL_SSH_KEY
+
+registry:
+  server: ghcr.io
+  username: danielvm-git
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+builder:
+  arch: arm64 # CI builds the image; Kamal never builds
+
+# kamal-proxy (shared with the other apps) listens only on 127.0.0.1:8080, and
+# cloudflared (tunnel oracle-prod) is its only client. Public site, no Access.
+proxy:
+  host: role-directory.danielvm.net
+  app_port: 8080
+  ssl: false
+  forward_headers: true
+  healthcheck:
+    path: /api/health
+    interval: 3
+    timeout: 3
+  run:
+    http_port: 8080
+    https_port: 8443
+    bind_ips:
+      - 127.0.0.1
+
+env:
+  clear:
+    NODE_ENV: production
+    PORT: '8080'
+    HOSTNAME: 0.0.0.0
+
+retain_containers: 3
