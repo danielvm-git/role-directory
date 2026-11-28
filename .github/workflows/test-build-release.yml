@@ -1,7 +1,5 @@
 name: Test Build Release
-# version: 4.1.0 — see workflow-templates/CHANGELOG.md
-# Reusable workflow reference: danielvm-git/.github/.github/workflows/test-build-release-node.yml@main
-# Paired with deploy-node.yml → deploy.yml
+# test → build → image (arm64, attested) → deploy-meta. deploy.yml runs after it, on main only.
 
 on:
   push:
@@ -18,7 +16,7 @@ concurrency:
 
 env:
   APP_TYPE: node
-  SITE_URL: "https://role-directory.bigbase.click"
+  SITE_URL: "https://role-directory.danielvm.net"
   RELEASE_TOOL: "big-release"
 
 jobs:
@@ -106,13 +104,70 @@ jobs:
       - name: Build
         run: npm run build --if-present
 
+  # One image for the Oracle A1 (arm64). The deploy never builds: it ships this
+  # image after checking its provenance.
+  image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_COMMIT_SHA=${{ github.sha }}
+          labels: |
+            service=role-directory
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  deploy-meta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
       - name: Write deploy-meta
         run: |
           jq -n \
             --arg sha "${{ github.sha }}" \
             --arg ref "${{ github.ref_name }}" \
             --arg app_type "${{ env.APP_TYPE }}" \
-            '{sha: $sha, ref: $ref, app_type: $app_type}' > deploy-meta.json
+            --arg image "ghcr.io/${{ github.repository }}" \
+            --arg digest "${{ needs.image.outputs.digest }}" \
+            '{sha: $sha, ref: $ref, app_type: $app_type, image: $image, digest: $digest}' > deploy-meta.json
 
       - name: Upload deploy-meta artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
