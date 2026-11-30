@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -13,7 +14,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {children}
+        <Script
+          src="https://stats.danielvm.net/script.js"
+          data-website-id="990ff154-84a5-4dad-9570-495e13de7d3b"
+          strategy="afterInteractive"
+        />
+      </body>
     </html>
   );
 }
